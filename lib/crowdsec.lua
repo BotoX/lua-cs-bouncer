@@ -475,7 +475,8 @@ function csmod.SetupStream()
           runtime.conf["TLS_CLIENT_KEY_PARSED"],
           runtime.conf["BOUNCING_ON_TYPE"],
           runtime.conf["SCENARIOS_CONTAINING"],
-          runtime.conf["SCENARIOS_NOT_CONTAINING"]
+          runtime.conf["SCENARIOS_NOT_CONTAINING"],
+          runtime.conf["CAPI_REMEDIATION"]
         )
       else
         err = stream:stream_query_api(
@@ -487,7 +488,8 @@ function csmod.SetupStream()
           runtime.conf["SSL_VERIFY"],
           runtime.conf["BOUNCING_ON_TYPE"],
           runtime.conf["SCENARIOS_CONTAINING"],
-          runtime.conf["SCENARIOS_NOT_CONTAINING"]
+          runtime.conf["SCENARIOS_NOT_CONTAINING"],
+          runtime.conf["CAPI_REMEDIATION"]
         )
       end
       if err ~=nil then
@@ -654,7 +656,8 @@ function csmod.allowIp(ip)
         runtime.conf["TLS_CLIENT_KEY_PARSED"],
         runtime.conf["BOUNCING_ON_TYPE"],
         runtime.conf["SCENARIOS_CONTAINING"],
-        runtime.conf["SCENARIOS_NOT_CONTAINING"]
+        runtime.conf["SCENARIOS_NOT_CONTAINING"],
+        runtime.conf["CAPI_REMEDIATION"]
       )
     else
       ok, remediation, origin, err, decision_id, remaining_ttl, scenario = live:live_query_api(
@@ -668,7 +671,8 @@ function csmod.allowIp(ip)
         runtime.conf["SSL_VERIFY"],
         runtime.conf["BOUNCING_ON_TYPE"],
         runtime.conf["SCENARIOS_CONTAINING"],
-        runtime.conf["SCENARIOS_NOT_CONTAINING"]
+        runtime.conf["SCENARIOS_NOT_CONTAINING"],
+        runtime.conf["CAPI_REMEDIATION"]
       )
     end
     -- debug: wip

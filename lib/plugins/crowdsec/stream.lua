@@ -103,7 +103,8 @@ end
 -- @param bouncing_on_type string: the type of decision to bounce on
 -- @param scenarios_containing string: comma-separated substrings; only pull decisions whose scenario contains one of them
 -- @param scenarios_not_containing string: comma-separated substrings; skip decisions whose scenario contains one of them
-function stream:stream_query_api(api_url, timeout, api_key_header, api_key, user_agent, ssl_verify, bouncing_on_type, scenarios_containing, scenarios_not_containing)
+-- @param capi_remediation string|nil: optional remediation override ("captcha" or "ban") for CAPI decisions
+function stream:stream_query_api(api_url, timeout, api_key_header, api_key, user_agent, ssl_verify, bouncing_on_type, scenarios_containing, scenarios_not_containing, capi_remediation)
   -- As this function is running inside coroutine (with ngx.timer.at),
   -- we need to raise error instead of returning them
 
@@ -131,7 +132,7 @@ function stream:stream_query_api(api_url, timeout, api_key_header, api_key, user
     return "request to crowdsec lapi " .. link .. " failed: " .. err
   end
 
-  return self:stream_query_process(res, bouncing_on_type)
+  return self:stream_query_process(res, bouncing_on_type, capi_remediation)
 end
 
 --- Query the local API to get the decisions using mTLS authentication
@@ -144,7 +145,8 @@ end
 -- @param bouncing_on_type string: the type of decision to bounce on
 -- @param scenarios_containing string: comma-separated substrings; only pull decisions whose scenario contains one of them
 -- @param scenarios_not_containing string: comma-separated substrings; skip decisions whose scenario contains one of them
-function stream:stream_query_tls(api_url, timeout, user_agent, ssl_verify, ssl_client_cert, ssl_client_priv_key, bouncing_on_type, scenarios_containing, scenarios_not_containing)
+-- @param capi_remediation string|nil: optional remediation override ("captcha" or "ban") for CAPI decisions
+function stream:stream_query_tls(api_url, timeout, user_agent, ssl_verify, ssl_client_cert, ssl_client_priv_key, bouncing_on_type, scenarios_containing, scenarios_not_containing, capi_remediation)
   -- As this function is running inside coroutine (with ngx.timer.at),
   -- we need to raise error instead of returning them
 
@@ -172,13 +174,14 @@ function stream:stream_query_tls(api_url, timeout, user_agent, ssl_verify, ssl_c
     return "request to crowdsec lapi " .. link .. " failed: " .. err
   end
 
-  return self:stream_query_process(res, bouncing_on_type)
+  return self:stream_query_process(res, bouncing_on_type, capi_remediation)
 end
 
 --- Process the HTTP response from the CrowdSec API
 -- @param res table: the HTTP response object
 -- @param bouncing_on_type string: the type of decision to bounce on
-function stream:stream_query_process(res, bouncing_on_type)
+-- @param capi_remediation string|nil: optional remediation override ("captcha" or "ban") for CAPI decisions
+function stream:stream_query_process(res, bouncing_on_type, capi_remediation)
   local succ, err, forcible = stream.cache:set("last_refresh", ngx.time())
   if not succ then
     ngx.log(ngx.ERR, "Failed to set last_refresh key in cache: " .. err)
@@ -206,6 +209,8 @@ function stream:stream_query_process(res, bouncing_on_type)
     for _, decision in pairs(decisions.deleted) do
       if decision.origin == "lists" and type(decision.scenario) == "string" and decision.scenario ~= "" then
         decision.origin = "lists:" .. decision.scenario
+      elseif decision.origin == "CAPI" and capi_remediation ~= nil and capi_remediation ~= "" then
+        decision.type = capi_remediation
       end
 
       local key, _ = utils.item_to_string(decision.value, decision.scope)
@@ -256,6 +261,8 @@ function stream:stream_query_process(res, bouncing_on_type)
       local scenario = type(decision.scenario) == "string" and decision.scenario ~= "" and decision.scenario or nil
       if decision.origin == "lists" and scenario ~= nil then
         decision.origin = "lists:" .. scenario
+      elseif decision.origin == "CAPI" and capi_remediation ~= nil and capi_remediation ~= "" then
+        decision.type = capi_remediation
       end
       if bouncing_on_type == decision.type or bouncing_on_type == "all" then
         local ttl

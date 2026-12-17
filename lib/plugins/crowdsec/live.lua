@@ -28,11 +28,12 @@ end
 -- @param bouncing_on_type string: the type of decision to bounce on
 -- @param scenarios_containing string: comma-separated substrings; only consider decisions whose scenario contains one of them
 -- @param scenarios_not_containing string: comma-separated substrings; ignore decisions whose scenario contains one of them
+-- @param capi_remediation string|nil: optional remediation override ("captcha" or "ban") for CAPI decisions
 -- @return boolean: true if the IP is allowed, false if the IP is blocked
 -- @return string: the type of the decision
 -- @return string: the origin of the decision
 -- @return string: the error message if any
-function live:live_query_api(ip, api_url, timeout, cache_expiration, api_key_header, api_key, user_agent, ssl_verify, bouncing_on_type, scenarios_containing, scenarios_not_containing)
+function live:live_query_api(ip, api_url, timeout, cache_expiration, api_key_header, api_key, user_agent, ssl_verify, bouncing_on_type, scenarios_containing, scenarios_not_containing, capi_remediation)
   local link = api_url .. "/v1/decisions?ip=" .. ip .. utils.scenario_filters(scenarios_containing, scenarios_not_containing)
   local res, err = utils.get_remediation_http_request(link, timeout, api_key_header, api_key, user_agent, ssl_verify)
 
@@ -41,7 +42,7 @@ function live:live_query_api(ip, api_url, timeout, cache_expiration, api_key_hea
     return true, nil, nil, "request failed: ".. err, nil
   end
 
-  return self:live_query_process(res, ip, cache_expiration, bouncing_on_type, link)
+  return self:live_query_process(res, ip, cache_expiration, bouncing_on_type, link, capi_remediation)
 end
 
 --- Live query the API to get the decision for the IP using mTLS authentication
@@ -57,12 +58,13 @@ end
 -- @param bouncing_on_type string: the type of decision to bounce on
 -- @param scenarios_containing string: comma-separated substrings; only consider decisions whose scenario contains one of them
 -- @param scenarios_not_containing string: comma-separated substrings; ignore decisions whose scenario contains one of them
+-- @param capi_remediation string|nil: optional remediation override ("captcha" or "ban") for CAPI decisions
 -- @return boolean: true if the IP is allowed, false if the IP is blocked
 -- @return string: the type of the decision
 -- @return string: the origin of the decision
 -- @return string: the error message if any
 -- @return number|nil: the id of the winning decision
-function live:live_query_tls(ip, api_url, timeout, cache_expiration, user_agent, ssl_verify, ssl_client_cert, ssl_client_priv_key, bouncing_on_type, scenarios_containing, scenarios_not_containing)
+function live:live_query_tls(ip, api_url, timeout, cache_expiration, user_agent, ssl_verify, ssl_client_cert, ssl_client_priv_key, bouncing_on_type, scenarios_containing, scenarios_not_containing, capi_remediation)
   local link = api_url .. "/v1/decisions?ip=" .. ip .. utils.scenario_filters(scenarios_containing, scenarios_not_containing)
   local res, err = utils.get_remediation_http_request_tls(link, timeout, user_agent, ssl_verify, ssl_client_cert, ssl_client_priv_key)
 
@@ -71,7 +73,7 @@ function live:live_query_tls(ip, api_url, timeout, cache_expiration, user_agent,
     return true, nil, nil, "request failed: ".. err, nil
   end
 
-  return self:live_query_process(res, ip, cache_expiration, bouncing_on_type, link)
+  return self:live_query_process(res, ip, cache_expiration, bouncing_on_type, link, capi_remediation)
 end
 
 local function cache_none(ip, cache_expiration)
@@ -96,6 +98,7 @@ end
 -- @param cache_expiration number: the expiration time of the cache
 -- @param bouncing_on_type string: the type of decision to bounce on
 -- @param link string: the API link for error reporting
+-- @param capi_remediation string|nil: optional remediation override ("captcha" or "ban") for CAPI decisions
 -- @return boolean: true if the IP is allowed, false if the IP is blocked
 -- @return string: the type of the decision
 -- @return string: the origin of the decision
@@ -103,7 +106,7 @@ end
 -- @return number|nil: the id of the winning decision
 -- @return number|nil: remaining TTL in seconds
 -- @return string|nil: the scenario of the winning decision
-function live:live_query_process(res, ip, cache_expiration, bouncing_on_type, link)
+function live:live_query_process(res, ip, cache_expiration, bouncing_on_type, link, capi_remediation)
   local status = res.status
   local body = res.body
   if status ~= 200 then
@@ -123,35 +126,41 @@ function live:live_query_process(res, ip, cache_expiration, bouncing_on_type, li
 
   local best = nil
   for _, decision in ipairs(decoded) do
-    if type(decision) == "table" and (bouncing_on_type == decision.type or bouncing_on_type == "all") then
+    if type(decision) == "table" then
       local origin = decision.origin or ""
-      local scenario = type(decision.scenario) == "string" and decision.scenario ~= "" and decision.scenario or nil
-      if origin == "lists" and scenario ~= nil then
-        origin = "lists:" .. scenario
+      local decision_type = decision.type
+      if origin == "CAPI" and capi_remediation ~= nil and capi_remediation ~= "" then
+        decision_type = capi_remediation
       end
-      local key, ip_type = utils.item_to_string(decision.value, decision.scope)
-      if key == nil then
-        ngx.log(ngx.WARN, "[Crowdsec] Failed to parse decision value for caching: " .. tostring(decision.value) .. " with scope: " .. tostring(decision.scope) .. " - skipping decision")
-      else
-        local duration_ttl = nil
-        if type(decision.duration) == "string" and decision.duration ~= "" then
-          local parsed_ttl, parse_err = decision_utils.parse_duration(decision.duration)
-          if parse_err == nil and parsed_ttl > 0 then
-            duration_ttl = parsed_ttl
-          end
+      if bouncing_on_type == decision_type or bouncing_on_type == "all" then
+        local scenario = type(decision.scenario) == "string" and decision.scenario ~= "" and decision.scenario or nil
+        if origin == "lists" and scenario ~= nil then
+          origin = "lists:" .. scenario
         end
-        local candidate = {
-          type = decision.type,
-          origin = origin,
-          ip_type = ip_type,
-          id = decision.id,
-          expires_at = duration_ttl,
-          scenario = scenario,
-          key = key,
-          value = decision.value,
-        }
-        if decision_utils.is_higher_precedence(candidate, best) then
-          best = candidate
+        local key, ip_type = utils.item_to_string(decision.value, decision.scope)
+        if key == nil then
+          ngx.log(ngx.WARN, "[Crowdsec] Failed to parse decision value for caching: " .. tostring(decision.value) .. " with scope: " .. tostring(decision.scope) .. " - skipping decision")
+        else
+          local duration_ttl = nil
+          if type(decision.duration) == "string" and decision.duration ~= "" then
+            local parsed_ttl, parse_err = decision_utils.parse_duration(decision.duration)
+            if parse_err == nil and parsed_ttl > 0 then
+              duration_ttl = parsed_ttl
+            end
+          end
+          local candidate = {
+            type = decision_type,
+            origin = origin,
+            ip_type = ip_type,
+            id = decision.id,
+            expires_at = duration_ttl,
+            scenario = scenario,
+            key = key,
+            value = decision.value,
+          }
+          if decision_utils.is_higher_precedence(candidate, best) then
+            best = candidate
+          end
         end
       end
     end
